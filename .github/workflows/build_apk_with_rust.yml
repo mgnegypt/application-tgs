@@ -52,7 +52,7 @@ jobs:
       - name: Assemble Debug & Release APKs
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug assembleRelease --no-daemon
+          ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
 
       - name: Upload Debug APK (with Rust JNI bundled)
         uses: actions/upload-artifact@v7
