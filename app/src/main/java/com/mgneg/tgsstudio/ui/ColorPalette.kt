@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 object StudioColors {
     val swatches: List<Long> = listOf(
         0xFFF6F2FF, // Ice White
+        0xFFBAFA2E, // Electric Acid Lime
         0xFFB5A1FF, // Lavender Neon
         0xFF7C4DFF, // Electric Violet
         0xFF00E5FF, // Cyan Neon
@@ -42,11 +43,12 @@ fun ColorSwatchRow(
     onSelect: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = palette.textMuted
         )
         Spacer(modifier = Modifier.height(6.dp))
         LazyRow(
@@ -62,7 +64,7 @@ fun ColorSwatchRow(
                         .background(Color(argb))
                         .border(
                             width = if (isSelected) 2.5.dp else 1.dp,
-                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
+                            color = if (isSelected) palette.royalPurple else palette.textMuted.copy(alpha = 0.35f),
                             shape = CircleShape
                         )
                         .clickable { onSelect(argb) }

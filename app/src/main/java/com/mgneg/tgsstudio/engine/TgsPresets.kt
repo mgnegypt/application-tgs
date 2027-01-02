@@ -1,14 +1,8 @@
 package com.mgneg.tgsstudio.engine
 
-object TgsPresets {
+import kotlin.random.Random
 
-    val allTemplates: List<Pair<String, () -> TgsProject>> = listOf(
-        "ترمينال نيون (Cyber)" to ::cyberTerminal,
-        "بادج اسم مضيء" to ::neonNameBadge,
-        "قلب نابض" to ::pulsingHeart,
-        "نجمة دوارة" to ::spinningStar,
-        "لوحة فارغة (من الصفر)" to ::blankCanvas
-    )
+object TgsPresets {
 
     fun cyberTerminal(): TgsProject = TgsProject(
         name = "cyber_terminal",
@@ -34,13 +28,14 @@ object TgsPresets {
                 motion = LayerMotion("out_drop_fade", startFrame = 34, endFrame = 178)
             ),
             TgsLayer.TextVector(
-                name = "اسم المستخدم",
-                text = "@italy_5",
-                fontSizePx = 68f,
+                name = "اسم المطور",
+                text = "@mgnegypt",
+                posY = 395f,
+                fontSizePx = 56f,
                 fontStyle = FontStyleOption.MONOSPACE,
-                fillColorArgb = 0xFFF6F2FF,
-                glowColorArgb = 0xFFB5A1FF,
-                motion = LayerMotion("in_bounce", startFrame = 58, endFrame = 162)
+                fillColorArgb = 0xFFBAFA2E,
+                glowColorArgb = 0xFF6C47FF,
+                motion = LayerMotion("in_bounce", startFrame = 42, endFrame = 170)
             )
         )
     )
@@ -116,6 +111,84 @@ object TgsPresets {
         )
     )
 
+    fun telegramVerifiedPro(): TgsProject = TgsProject(
+        name = "telegram_verified",
+        durationFrames = 150,
+        layers = listOf(
+            TgsLayer.BackgroundShape(
+                name = "درع ماسي",
+                shapeType = BackgroundShapeType.OCTAGON,
+                fillColorArgb = 0xFF0A1B2E,
+                innerGlassColorArgb = 0xFF133357,
+                rimColorArgb = 0xFF00E5FF,
+                rimHighlightArgb = 0xFFFFFFFF,
+                hasRimGlow = true,
+                hasRotatingSweep = true,
+                hasScanlines = false
+            ),
+            TgsLayer.IconShape(
+                name = "شارة التوثيق",
+                icon = BuiltInIcon.VERIFIED,
+                posY = 230f,
+                coreColorArgb = 0xFF00E5FF,
+                glowColorArgb = 0xFF7C4DFF,
+                strokeWidth = 14f,
+                fillMode = false,
+                hasGlow = true,
+                motion = LayerMotion("combo_elastic_pop", startFrame = 8, endFrame = 150)
+            ),
+            TgsLayer.TextVector(
+                name = "لقب موثق",
+                text = "VIP PRO",
+                posY = 392f,
+                fontSizePx = 58f,
+                fontStyle = FontStyleOption.SANS_BOLD,
+                fillColorArgb = 0xFFF6F2FF,
+                glowColorArgb = 0xFF00E5FF,
+                motion = LayerMotion("loop_pulse", startFrame = 0, endFrame = 150)
+            )
+        )
+    )
+
+    fun arabicGreetingCard(): TgsProject = TgsProject(
+        name = "arabic_greeting",
+        durationFrames = 180,
+        layers = listOf(
+            TgsLayer.BackgroundShape(
+                name = "إطار معين",
+                shapeType = BackgroundShapeType.DIAMOND,
+                fillColorArgb = 0xFF16102B,
+                innerGlassColorArgb = 0xFF251A48,
+                rimColorArgb = 0xFFFFD54F,
+                rimHighlightArgb = 0xFFFFF8E1,
+                hasRimGlow = true,
+                hasRotatingSweep = true,
+                hasScanlines = false
+            ),
+            TgsLayer.IconShape(
+                name = "تاج ملكي",
+                icon = BuiltInIcon.CROWN,
+                posY = 175f,
+                scale = 0.65f,
+                coreColorArgb = 0xFFFFD54F,
+                glowColorArgb = 0xFFFF7043,
+                fillMode = true,
+                hasGlow = true,
+                motion = LayerMotion("loop_float", startFrame = 0, endFrame = 180)
+            ),
+            TgsLayer.TextVector(
+                name = "تحية عربية",
+                text = "أهلاً وسهلاً",
+                posY = 305f,
+                fontSizePx = 72f,
+                fontStyle = FontStyleOption.SANS_BOLD,
+                fillColorArgb = 0xFFFFFFFF,
+                glowColorArgb = 0xFFFFD54F,
+                motion = LayerMotion("combo_zoom_punch", startFrame = 0, endFrame = 180)
+            )
+        )
+    )
+
     fun blankCanvas(): TgsProject = TgsProject(
         name = "custom_sticker",
         durationFrames = 180,
@@ -126,4 +199,46 @@ object TgsPresets {
             )
         )
     )
+
+    /**
+     * Smart Magic Remix: generates a fresh color harmony + CapCut motion combination for any project.
+     */
+    fun magicRemix(current: TgsProject): TgsProject {
+        val palettes = listOf(
+            Triple(0xFF0E0C20L, 0xFFBAFA2EL, 0xFF6C47FFL),
+            Triple(0xFF0B192CL, 0xFF00E5FFL, 0xFFFF3D81L),
+            Triple(0xFF1E0B18L, 0xFFFFD54FL, 0xFFFF1744L),
+            Triple(0xFF081C15L, 0xFF00E676L, 0xFF66F0E3L),
+            Triple(0xFF1A142EL, 0xFFB5A1FFL, 0xFFFF7043L)
+        )
+        val loopAnims = listOf(
+            "loop_pulse", "loop_heartbeat", "loop_float", "loop_swing",
+            "combo_zoom_punch", "combo_elastic_pop", "combo_wave_dance", "loop_jelly"
+        )
+        val (bgCol, accent1, accent2) = palettes[Random.nextInt(palettes.size)]
+        val remixedLayers = current.layers.map { layer ->
+            val anim = loopAnims[Random.nextInt(loopAnims.size)]
+            when (layer) {
+                is TgsLayer.BackgroundShape -> layer.copy(
+                    fillColorArgb = bgCol,
+                    rimColorArgb = accent1,
+                    rimHighlightArgb = 0xFFFFFFFFL
+                )
+                is TgsLayer.IconShape -> layer.copy(
+                    coreColorArgb = accent1,
+                    glowColorArgb = accent2,
+                    motion = layer.motion.copy(animationId = anim)
+                )
+                is TgsLayer.TextVector -> layer.copy(
+                    fillColorArgb = 0xFFFFFFFFL,
+                    glowColorArgb = accent1,
+                    motion = layer.motion.copy(animationId = anim)
+                )
+                is TgsLayer.FreehandDrawing -> layer.copy(
+                    motion = layer.motion.copy(animationId = "trim_chase")
+                )
+            }
+        }
+        return current.copy(layers = remixedLayers)
+    }
 }

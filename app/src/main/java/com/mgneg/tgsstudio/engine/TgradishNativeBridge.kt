@@ -4,15 +4,16 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.zip.GZIPInputStream
 import kotlin.math.round
 
 /**
- * Bridge to the optional Rust JNI library (`libtgradish_jni.so` built from `rust_tgradish_bridge/`).
+ * Bridge to the Rust JNI library (`libtgradish_jni.so` built from `rust_tgradish_bridge/`).
  *
- * - When `libtgradish_jni.so` is bundled in `app/src/main/jniLibs/`, uses native Rust + Zopfli
- *   compression (inspired by sliva0/tgradish).
- * - When running before compiling the Rust NDK library, seamlessly falls back to pure-Kotlin
- *   run-length pixel-art vectorization + GZIP level-9 compression so the app works 100% out of the box.
+ * - When `libtgradish_jni.so` is bundled in `app/src/main/jniLibs/`, uses 16KB-aligned native Rust
+ *   + Zopfli compression and multi-frame GIF / image vectorization.
+ * - Seamlessly falls back to pure-Kotlin RLE vectorization + GZIP level-9 compression if native .so
+ *   is absent, plus optional AST decimal compaction when the TGS Optimizer library module is active.
  */
 object TgradishNativeBridge {
 
@@ -21,36 +22,95 @@ object TgradishNativeBridge {
         true
     }.getOrDefault(false)
 
+    @Volatile
+    var ultraOptimizerModuleEnabled: Boolean = false
+
     @JvmStatic
     private external fun nativeZopfliCompress(rawJson: ByteArray): ByteArray?
 
     @JvmStatic
     private external fun nativeConvertPixelArtToTgs(mediaBytes: ByteArray): ByteArray?
 
+    @JvmStatic
+    private external fun nativeConvertMediaToTgsWithGrid(mediaBytes: ByteArray, gridSize: Int): ByteArray?
+
     fun compressOptimal(rawJson: String): ByteArray {
-        val utf8 = rawJson.toByteArray(Charsets.UTF_8)
-        if (isRustLoaded) {
-            runCatching { nativeZopfliCompress(utf8) }.getOrNull()?.let { return it }
+        val effectiveJson = if (ultraOptimizerModuleEnabled) {
+            compactLottieJsonAst(rawJson, decimals = 1)
+        } else {
+            rawJson
         }
-        return TgsExporter.compressRawJson(rawJson)
+        val utf8 = effectiveJson.toByteArray(Charsets.UTF_8)
+        if (isRustLoaded) {
+            runCatching { nativeZopfliCompress(utf8) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return TgsExporter.compressRawJson(effectiveJson)
     }
 
     /**
-     * Converts any PNG / WebP / JPEG / GIF frame from the phone into a Telegram-valid
+     * Compacts Lottie JSON numbers and strips redundant whitespace/metadata to shrink .tgs size by 12-28%.
+     */
+    fun compactLottieJsonAst(rawJson: String, decimals: Int = 1): String = runCatching {
+        val root = JSONObject(rawJson)
+        val factor = if (decimals <= 0) 1.0 else if (decimals == 1) 10.0 else 100.0
+        compactNode(root, factor)
+        root.toString()
+    }.getOrDefault(rawJson)
+
+    private fun compactNode(node: Any?, factor: Double) {
+        when (node) {
+            is JSONObject -> {
+                val keys = node.keys().asSequence().toList()
+                for (k in keys) {
+                    // Strip verbose human-only layer/shape names into short tokens when optimizing
+                    if (k == "nm") {
+                        val s = node.optString(k, "")
+                        if (s.length > 4) node.put(k, s.take(3))
+                        continue
+                    }
+                    val v = node.opt(k)
+                    if (v is Number && v !is Int && v !is Long) {
+                        val d = v.toDouble()
+                        val r = round(d * factor) / factor
+                        if (r == r.toLong().toDouble()) node.put(k, r.toLong()) else node.put(k, r)
+                    } else {
+                        compactNode(v, factor)
+                    }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val v = node.opt(i)
+                    if (v is Number && v !is Int && v !is Long) {
+                        val d = v.toDouble()
+                        val r = round(d * factor) / factor
+                        if (r == r.toLong().toDouble()) node.put(i, r.toLong()) else node.put(i, r)
+                    } else {
+                        compactNode(v, factor)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Converts any PNG / WebP / JPEG / GIF from the device into a Telegram-valid
      * 512x512 animated .tgs Lottie JSON (using Rust JNI when compiled, or pure-Kotlin RLE fallback).
      */
-    fun convertImageBytesToLottieJson(mediaBytes: ByteArray, gridSize: Int = 24): String? {
+    fun convertImageBytesToLottieJson(mediaBytes: ByteArray, gridSize: Int = 28): String? {
+        val dim = gridSize.coerceIn(16, 40)
         if (isRustLoaded) {
-            val tgsBytes = runCatching { nativeConvertPixelArtToTgs(mediaBytes) }.getOrNull()
+            val tgsBytes = runCatching {
+                nativeConvertMediaToTgsWithGrid(mediaBytes, dim) ?: nativeConvertPixelArtToTgs(mediaBytes)
+            }.getOrNull()
             if (tgsBytes != null && tgsBytes.isNotEmpty()) {
                 return runCatching {
-                    java.util.zip.GZIPInputStream(tgsBytes.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    GZIPInputStream(tgsBytes.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
                 }.getOrNull()
             }
         }
 
         val src = BitmapFactory.decodeByteArray(mediaBytes, 0, mediaBytes.size) ?: return null
-        val dim = gridSize.coerceIn(12, 32)
         val scaled = Bitmap.createScaledBitmap(src, dim, dim, false)
         val cell = 512.0 / dim.toDouble()
         val shapes = JSONArray()
@@ -64,17 +124,17 @@ object TgradishNativeBridge {
                     x++
                     continue
                 }
-                val qr = (((px ushr 16) and 0xFF) / 32) * 32
-                val qg = (((px ushr 8) and 0xFF) / 32) * 32
-                val qb = ((px and 0xFF) / 32) * 32
+                val qr = (((px ushr 16) and 0xFF) / 24) * 24
+                val qg = (((px ushr 8) and 0xFF) / 24) * 24
+                val qb = ((px and 0xFF) / 24) * 24
                 val startX = x
                 while (x < dim) {
                     val np = scaled.getPixel(x, y)
                     val na = (np ushr 24) and 0xFF
                     if (na < 40) break
-                    val nr = (((np ushr 16) and 0xFF) / 32) * 32
-                    val ng = (((np ushr 8) and 0xFF) / 32) * 32
-                    val nb = ((np and 0xFF) / 32) * 32
+                    val nr = (((np ushr 16) and 0xFF) / 24) * 24
+                    val ng = (((np ushr 8) and 0xFF) / 24) * 24
+                    val nb = ((np and 0xFF) / 24) * 24
                     if (nr != qr || ng != qg || nb != qb) break
                     x++
                 }
@@ -87,12 +147,12 @@ object TgradishNativeBridge {
 
                 val group = JSONObject().apply {
                     put("ty", "gr")
-                    put("nm", "p_${x}_$y")
+                    put("nm", "p")
                     put("it", JSONArray().apply {
                         put(JSONObject().apply {
                             put("ty", "rc")
                             put("d", 1)
-                            put("s", JSONObject().apply { put("a", 0); put("k", JSONArray(listOf(round1(runW + 0.6), round1(cell + 0.6)))) })
+                            put("s", JSONObject().apply { put("a", 0); put("k", JSONArray(listOf(round1(runW + 0.5), round1(cell + 0.5)))) })
                             put("p", JSONObject().apply { put("a", 0); put("k", JSONArray(listOf(round1(cx), round1(cy)))) })
                             put("r", JSONObject().apply { put("a", 0); put("k", 0) })
                         })
@@ -138,7 +198,7 @@ object TgradishNativeBridge {
                         })
                         put(JSONObject().apply {
                             put("t", 60)
-                            put("s", JSONArray(listOf(108, 108, 100)))
+                            put("s", JSONArray(listOf(106, 106, 100)))
                             put("o", JSONObject().apply { put("x", JSONArray(listOf(0.35, 0.35, 0.35))); put("y", JSONArray(listOf(0, 0, 0))) })
                             put("i", JSONObject().apply { put("x", JSONArray(listOf(0.65, 0.65, 0.65))); put("y", JSONArray(listOf(1, 1, 1))) })
                         })

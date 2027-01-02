@@ -3,13 +3,13 @@ package com.mgneg.tgsstudio.engine
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.zip.Deflater
 import java.util.zip.GZIPOutputStream
 
@@ -17,8 +17,12 @@ data class TgsBuildResult(
     val lottieJson: String,
     val tgsBytes: ByteArray,
     val isValidForTelegram: Boolean,
-    val validationMessage: String
-)
+    val validationMessageAr: String,
+    val validationMessageEn: String
+) {
+    fun validationMessage(isArabic: Boolean): String =
+        if (isArabic) validationMessageAr else validationMessageEn
+}
 
 data class ExportOutcome(
     val success: Boolean,
@@ -28,9 +32,9 @@ data class ExportOutcome(
 )
 
 /**
- * Compresses Lottie JSON into Telegram .tgs (GZIP max compression),
- * validates Telegram limits (<= 64 KB), saves to Download/Tgs Telegram,
- * and supports direct sharing to Telegram (@Stickers).
+ * Compresses Lottie JSON into Telegram .tgs (Zopfli / GZIP max compression),
+ * validates Telegram limits (<= 64 KB), saves to Download/Tgs Telegram on Android 15+,
+ * and supports exporting raw Lottie .json or sharing directly to Telegram (@Stickers).
  */
 object TgsExporter {
 
@@ -42,71 +46,87 @@ object TgsExporter {
         val json = LottieJsonBuilder.build(project)
         val gzBytes = TgradishNativeBridge.compressOptimal(json)
         val valid = gzBytes.size <= TgsProject.MAX_TGS_BYTES
-        val kb = gzBytes.size / 1024.0
-        val msg = if (valid) {
-            String.format("جاهز لتليجرام (%.1f KB / 64 KB)", kb)
+        val kbStr = String.format(Locale.US, "%.1f", gzBytes.size / 1024.0)
+        val msgAr = if (valid) {
+            "جاهز لتليجرام ($kbStr KB / 64 KB)"
         } else {
-            String.format("الحجم تجاوز حد تليجرام! (%.1f KB / 64 KB) — قلل عدد النقاط أو الطبقات", kb)
+            "الحجم تجاوز حد تليجرام! ($kbStr KB / 64 KB) — استخدم زر الضغط الذكي أو قلل الطبقات"
+        }
+        val msgEn = if (valid) {
+            "Telegram Ready ($kbStr KB / 64 KB)"
+        } else {
+            "Exceeds 64 KB Telegram limit! ($kbStr KB / 64 KB) — Use Smart Shrink or reduce layers"
         }
         return TgsBuildResult(
             lottieJson = json,
             tgsBytes = gzBytes,
             isValidForTelegram = valid,
-            validationMessage = msg
+            validationMessageAr = msgAr,
+            validationMessageEn = msgEn
         )
     }
 
     /**
-     * Saves the compiled .tgs file to Download/Tgs Telegram/<fileName>.tgs
-     * Uses MediaStore.Downloads on Android 10+ (no storage permission needed).
+     * Saves the compiled .tgs file to Download/Tgs Telegram/<fileName>.tgs via MediaStore (Android 15+).
      */
     fun saveToDownloads(context: Context, projectName: String, tgsBytes: ByteArray): ExportOutcome {
-        val safeName = sanitizeFileName(projectName) + ".tgs"
+        return saveBytesToDownloads(
+            context = context,
+            fileName = sanitizeFileName(projectName) + ".tgs",
+            mimeType = "application/x-tgsticker",
+            bytes = tgsBytes
+        )
+    }
 
+    /**
+     * Saves raw Lottie .json to Download/Tgs Telegram/<fileName>.json for After Effects / Web reuse.
+     */
+    fun saveJsonToDownloads(context: Context, projectName: String, lottieJson: String): ExportOutcome {
+        val bytes = lottieJson.toByteArray(Charsets.UTF_8)
+        return saveBytesToDownloads(
+            context = context,
+            fileName = sanitizeFileName(projectName) + ".json",
+            mimeType = "application/json",
+            bytes = bytes
+        )
+    }
+
+    private fun saveBytesToDownloads(
+        context: Context,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): ExportOutcome {
         return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                    put(MediaStore.Downloads.MIME_TYPE, "application/x-tgsticker")
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$SUBFOLDER")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: error("تعذر إنشاء الملف في مجلد التنزيلات")
-
-                resolver.openOutputStream(uri)?.use { out ->
-                    out.write(tgsBytes)
-                } ?: error("تعذر فتح مجرى الكتابة")
-
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-
-                ExportOutcome(
-                    success = true,
-                    displayPath = "Download/$SUBFOLDER/$safeName",
-                    sizeBytes = tgsBytes.size
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val targetDir = File(downloadsDir, SUBFOLDER).apply { mkdirs() }
-                val outFile = File(targetDir, safeName)
-                FileOutputStream(outFile).use { it.write(tgsBytes) }
-
-                ExportOutcome(
-                    success = true,
-                    displayPath = "Download/$SUBFOLDER/$safeName",
-                    sizeBytes = tgsBytes.size
-                )
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$SUBFOLDER")
+                put(MediaStore.Downloads.IS_PENDING, 1)
             }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Failed to create MediaStore entry")
+
+            resolver.openOutputStream(uri)?.use { out ->
+                out.write(bytes)
+            } ?: error("Failed to open output stream")
+
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+
+            ExportOutcome(
+                success = true,
+                displayPath = "Download/$SUBFOLDER/$fileName",
+                sizeBytes = bytes.size
+            )
         }.getOrElse { err ->
             ExportOutcome(
                 success = false,
                 displayPath = "",
-                sizeBytes = tgsBytes.size,
-                error = err.localizedMessage ?: "خطأ غير متوقع أثناء الحفظ"
+                sizeBytes = bytes.size,
+                error = err.localizedMessage ?: "Unexpected export error"
             )
         }
     }
@@ -114,7 +134,7 @@ object TgsExporter {
     /**
      * Shares the .tgs file directly via Android Share Sheet (e.g. to Telegram @Stickers).
      */
-    fun shareTgsFile(context: Context, projectName: String, tgsBytes: ByteArray) {
+    fun shareTgsFile(context: Context, projectName: String, tgsBytes: ByteArray, chooserTitle: String = "Share TGS") {
         val safeName = sanitizeFileName(projectName) + ".tgs"
         val shareDir = File(context.cacheDir, "tgs_share").apply { mkdirs() }
         val file = File(shareDir, safeName)
@@ -126,11 +146,13 @@ object TgsExporter {
             file
         )
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/octet-stream"
+            type = "application/x-tgsticker"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "مشاركة ملف TGS إلى تليجرام"))
+        context.startActivity(
+            Intent.createChooser(intent, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     private fun gzipBestCompression(data: ByteArray): ByteArray {

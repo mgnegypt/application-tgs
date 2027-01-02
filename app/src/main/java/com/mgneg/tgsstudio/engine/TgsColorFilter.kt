@@ -5,28 +5,38 @@ import org.json.JSONObject
 import kotlin.math.round
 
 /**
- * 16 PicsArt/CapCut-inspired vector color filters.
- * Because Telegram .tgs does not support raster/shader effects, these filters
- * transform every normalized RGBA color directly inside the Lottie JSON tree,
- * guaranteeing 100% compatibility and zero file-size overhead!
+ * 20 PicsArt/CapCut-inspired vector color filters (16 built-in + 4 HDR Cinema LUT pack).
+ * Transforms normalized RGBA colors directly inside the Lottie JSON tree,
+ * guaranteeing 100% Telegram .tgs compatibility and zero file-size overhead.
  */
-enum class TgsColorFilter(val labelAr: String) {
-    ORIGINAL("أصلي"),
-    CYBERPUNK("سايبربانك"),
-    NEON_LIME("نيون لايم"),
-    VAPORWAVE("فيبورويف"),
-    GOLD_LUXURY("ذهبي فاخر"),
-    NOIR_BW("أبيض وأسود"),
-    SEPIA_VINTAGE("فينتاج"),
-    ICE_FROST("ثلجي"),
-    MATRIX_GREEN("ماتريكس"),
-    FIRE_EMBER("ناري"),
-    PASTEL_SOFT("باستيل ناعم"),
-    INVERT("نيجاتيف"),
-    HIGH_CONTRAST("تباين عالي"),
-    SUNSET_WARM("غروب دافئ"),
-    OCEAN_DEEP("محيط عميق"),
-    TOXIC_PURPLE("بنفسجي مشع");
+enum class TgsColorFilter(
+    val labelAr: String,
+    val labelEn: String,
+    val isHdrPack: Boolean = false
+) {
+    ORIGINAL("أصلي", "Original"),
+    CYBERPUNK("سايبربانك", "Cyberpunk"),
+    NEON_LIME("نيون لايم", "Neon Lime"),
+    VAPORWAVE("فيبورويف", "Vaporwave"),
+    GOLD_LUXURY("ذهبي فاخر", "Gold Luxury"),
+    NOIR_BW("أبيض وأسود", "Noir B&W"),
+    SEPIA_VINTAGE("فينتاج", "Vintage Sepia"),
+    ICE_FROST("ثلجي", "Ice Frost"),
+    MATRIX_GREEN("ماتريكس", "Matrix Green"),
+    FIRE_EMBER("ناري", "Fire Ember"),
+    PASTEL_SOFT("باستيل ناعم", "Soft Pastel"),
+    INVERT("نيجاتيف", "Invert"),
+    HIGH_CONTRAST("تباين عالي", "High Contrast"),
+    SUNSET_WARM("غروب دافئ", "Warm Sunset"),
+    OCEAN_DEEP("محيط عميق", "Deep Ocean"),
+    TOXIC_PURPLE("بنفسجي مشع", "Toxic Purple"),
+    // HDR Cinema LUT Module Pack
+    ROYAL_EMERALD("زمردي ملكي HDR", "Royal Emerald HDR", isHdrPack = true),
+    ROSE_QUARTZ("روز كوارتز HDR", "Rose Quartz HDR", isHdrPack = true),
+    SOLAR_FLARE("توهج شمسي HDR", "Solar Flare HDR", isHdrPack = true),
+    ARCTIC_AURORA("شفق قطبي HDR", "Arctic Aurora HDR", isHdrPack = true);
+
+    fun label(isArabic: Boolean): String = if (isArabic) labelAr else labelEn
 
     fun applyToRgba(r: Double, g: Double, b: Double): Triple<Double, Double, Double> {
         val lum = 0.299 * r + 0.587 * g + 0.114 * b
@@ -47,6 +57,10 @@ enum class TgsColorFilter(val labelAr: String) {
             SUNSET_WARM -> Triple((r * 1.2 + 0.12), (g * 0.88 + 0.06), (b * 0.62))
             OCEAN_DEEP -> Triple((r * 0.35), (g * 0.95 + 0.08), (b * 1.25 + 0.1))
             TOXIC_PURPLE -> Triple((r * 0.95 + 0.14), (g * 0.45), (b * 1.3 + 0.18))
+            ROYAL_EMERALD -> Triple((r * 0.32 + 0.04), (g * 1.22 + 0.12), (b * 0.88 + 0.08))
+            ROSE_QUARTZ -> Triple((r * 1.22 + 0.16), (g * 0.72 + 0.08), (b * 0.98 + 0.12))
+            SOLAR_FLARE -> Triple((contrast(r) * 1.25 + 0.1), (contrast(g) * 0.92 + 0.04), (b * 0.38))
+            ARCTIC_AURORA -> Triple((r * 0.55 + 0.08), (g * 1.18 + 0.1), (b * 1.28 + 0.14))
         }
         return Triple(clamp(nr), clamp(ng), clamp(nb))
     }
@@ -58,8 +72,7 @@ enum class TgsColorFilter(val labelAr: String) {
 object LottieColorFilterEngine {
 
     /**
-     * Applies any TgsColorFilter to an entire Lottie JSON string (works on both
-     * Studio-generated stickers and imported .tgs/.json files).
+     * Applies any TgsColorFilter to an entire Lottie JSON string (supports both static and keyframed colors).
      */
     fun applyFilterToJson(lottieJson: String, filter: TgsColorFilter): String {
         if (filter == TgsColorFilter.ORIGINAL) return lottieJson
@@ -76,17 +89,20 @@ object LottieColorFilterEngine {
                 val ty = node.optString("ty", "")
                 if ((ty == "fl" || ty == "st") && node.has("c")) {
                     val cObj = node.optJSONObject("c")
-                    if (cObj != null && cObj.optInt("a", 0) == 0) {
-                        val kArr = cObj.optJSONArray("k")
-                        if (kArr != null && kArr.length() >= 3) {
-                            val (nr, ng, nb) = filter.applyToRgba(
-                                kArr.optDouble(0, 0.0),
-                                kArr.optDouble(1, 0.0),
-                                kArr.optDouble(2, 0.0)
-                            )
-                            kArr.put(0, nr)
-                            kArr.put(1, ng)
-                            kArr.put(2, nb)
+                    if (cObj != null) {
+                        if (cObj.optInt("a", 0) == 0) {
+                            val kArr = cObj.optJSONArray("k")
+                            applyToColorArray(kArr, filter)
+                        } else {
+                            // Also handle animated color keyframes ("a": 1)
+                            val kArr = cObj.optJSONArray("k")
+                            if (kArr != null) {
+                                for (i in 0 until kArr.length()) {
+                                    val kf = kArr.optJSONObject(i) ?: continue
+                                    applyToColorArray(kf.optJSONArray("s"), filter)
+                                    applyToColorArray(kf.optJSONArray("e"), filter)
+                                }
+                            }
                         }
                     }
                 }
@@ -100,6 +116,19 @@ object LottieColorFilterEngine {
                     transformNode(node.opt(i), filter)
                 }
             }
+        }
+    }
+
+    private fun applyToColorArray(kArr: JSONArray?, filter: TgsColorFilter) {
+        if (kArr != null && kArr.length() >= 3) {
+            val (nr, ng, nb) = filter.applyToRgba(
+                kArr.optDouble(0, 0.0),
+                kArr.optDouble(1, 0.0),
+                kArr.optDouble(2, 0.0)
+            )
+            kArr.put(0, nr)
+            kArr.put(1, ng)
+            kArr.put(2, nb)
         }
     }
 }

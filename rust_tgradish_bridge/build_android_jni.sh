@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build Rust JNI shared libraries (.so) for Android arm64-v8a & armeabi-v7a
-# Prerequisites:
-#   rustup target add aarch64-linux-android armv7-linux-androideabi
-#   cargo install cargo-ndk
-#   Android NDK installed (ANDROID_NDK_HOME set)
+# Build Rust JNI shared libraries (.so) for Android 15+ (API 35+)
+# Includes mandatory 16 KB ELF page-size alignment for Android 15+ devices.
+# Targets: arm64-v8a (modern physical phones) & x86_64 (Android 15+ emulators)
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 JNI_OUT="$SCRIPT_DIR/../app/src/main/jniLibs"
@@ -13,10 +11,13 @@ JNI_OUT="$SCRIPT_DIR/../app/src/main/jniLibs"
 mkdir -p "$JNI_OUT"
 cd "$SCRIPT_DIR"
 
+export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
+
 cargo ndk \
+  --platform 35 \
   -t arm64-v8a \
-  -t armeabi-v7a \
+  -t x86_64 \
   -o "$JNI_OUT" \
   build --release
 
-echo "Built libtgradish_jni.so into $JNI_OUT"
+echo "Built 16KB-aligned Android 15+ libtgradish_jni.so into $JNI_OUT"

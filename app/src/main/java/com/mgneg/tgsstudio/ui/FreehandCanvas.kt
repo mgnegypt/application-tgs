@@ -23,9 +23,7 @@ import com.mgneg.tgsstudio.engine.FreehandStroke
 import com.mgneg.tgsstudio.engine.StrokePathPoint
 
 /**
- * Interactive 512x512 Freehand Drawing Pad.
- * Users can sketch any custom shape with their finger; each stroke is
- * converted directly into Lottie vector paths with optional Trim Path draw-on animation.
+ * Interactive 512x512 Freehand Drawing Pad with bilingual AR/EN & Dark/Light theme support.
  */
 @Composable
 fun FreehandDrawingPad(
@@ -35,6 +33,7 @@ fun FreehandDrawingPad(
     onClear: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     var brushColor by remember { mutableLongStateOf(0xFF00E5FF) }
     var glowColor by remember { mutableLongStateOf(0xFFB5A1FF) }
     var brushWidth by remember { mutableFloatStateOf(14f) }
@@ -46,9 +45,12 @@ fun FreehandDrawingPad(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "ارسم بإيدك أي شكل في خيالك (يتحول تلقائياً لـ Vector داخل TGS)",
+            text = tr(
+                "ارسم بيدك أي شكل في خيالك (يتحول تلقائياً لـ Vector داخل TGS)",
+                "Draw freehand shapes (auto-vectorized into animated TGS paths)"
+            ),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = palette.textMuted
         )
 
         Box(
@@ -57,7 +59,7 @@ fun FreehandDrawingPad(
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF121024))
-                .border(1.5.dp, Color(0xFF5A4FCF), RoundedCornerShape(18.dp))
+                .border(1.5.dp, palette.royalPurple, RoundedCornerShape(18.dp))
         ) {
             Canvas(
                 modifier = Modifier
@@ -96,7 +98,6 @@ fun FreehandDrawingPad(
                 val scaleX = size.width / 512f
                 val scaleY = size.height / 512f
 
-                // Subtle center crosshair guide
                 drawLine(
                     color = Color.White.copy(alpha = 0.08f),
                     start = Offset(size.width / 2f, 0f),
@@ -151,21 +152,27 @@ fun FreehandDrawingPad(
                 enabled = existingStrokes.isNotEmpty(),
                 modifier = Modifier.weight(1f)
             ) {
-                Text("تراجع عن خط")
+                Text(tr("تراجع عن خط", "Undo Stroke"))
             }
             OutlinedButton(
                 onClick = onClear,
                 enabled = existingStrokes.isNotEmpty(),
                 modifier = Modifier.weight(1f)
             ) {
-                Text("مسح الكل")
+                Text(tr("مسح الكل", "Clear All"))
             }
         }
 
         ColorSwatchRow(
-            label = "لون الفرشاة",
+            label = tr("لون الفرشاة", "Brush Color"),
             selectedArgb = brushColor,
             onSelect = { brushColor = it }
+        )
+
+        ColorSwatchRow(
+            label = tr("لون التوهج", "Glow Color"),
+            selectedArgb = glowColor,
+            onSelect = { glowColor = it }
         )
 
         Row(
@@ -173,9 +180,17 @@ fun FreehandDrawingPad(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("سمك الخط: ${brushWidth.toInt()}", style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = tr("سمك الخط: ${brushWidth.toInt()}", "Stroke Width: ${brushWidth.toInt()}"),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.textPrimary
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("توهج نيون", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = tr("توهج نيون", "Neon Glow"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textPrimary
+                )
                 Spacer(Modifier.width(6.dp))
                 Switch(checked = enableGlow, onCheckedChange = { enableGlow = it })
             }
