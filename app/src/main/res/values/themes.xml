@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TgsStudio" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#FF14141C</item>
-        <item name="android:navigationBarColor">#FF14141C</item>
-    </style>
+    <!-- Android 15+ enforces Edge-to-Edge; status/navigation bar appearance is controlled dynamically via enableEdgeToEdge() -->
+    <style name="Theme.TgsStudio" parent="android:Theme.Material.NoActionBar" />
 </resources>

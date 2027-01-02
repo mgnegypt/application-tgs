@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 import kotlin.math.abs
 import kotlin.math.round
@@ -22,8 +23,11 @@ data class TgsValidationReport(
     val fps: Int,
     val frames: Int,
     val compressedBytes: Int,
-    val issues: List<String>
-)
+    val issuesAr: List<String>,
+    val issuesEn: List<String>
+) {
+    fun issues(isArabic: Boolean): List<String> = if (isArabic) issuesAr else issuesEn
+}
 
 data class ImportedTgsDocument(
     val fileName: String,
@@ -36,10 +40,9 @@ data class ImportedTgsDocument(
 )
 
 /**
- * Inspired by floze-the-genius/lottie-tgs-toolkit & Telegram bodymovin-extension spec:
  * Opens any existing .tgs (auto-gunzip) or Lottie .json file, validates all Telegram
- * sticker constraints, extracts its color palette for live recoloring, toggles/deletes
- * layers, adjusts playback speed, and applies PicsArt-style vector filters.
+ * sticker constraints, auto-fixes dimensions/FPS/64KB size, extracts its color palette
+ * for live recoloring, toggles/deletes layers, adjusts speed, and applies vector filters.
  */
 object TgsInspectorAndEditor {
 
@@ -67,7 +70,7 @@ object TgsInspectorAndEditor {
             layers.add(
                 ImportedLayerInfo(
                     index = i,
-                    name = l.optString("nm", "طبقة ${i + 1}"),
+                    name = l.optString("nm", "Layer ${i + 1}"),
                     type = l.optInt("ty", 4),
                     hidden = l.optBoolean("hd", false)
                 )
@@ -108,6 +111,38 @@ object TgsInspectorAndEditor {
         return parseDocument(doc.fileName, root.toString(), doc.colorFilter, doc.speedMultiplier)
     }
 
+    /**
+     * One-tap Smart Telegram Fixer & 64KB Optimizer:
+     * Normalizes canvas to 512x512, snaps FPS to 60 (or 30), clamps frames <= 180,
+     * removes hidden layers, and compacts float coordinates to shrink .tgs size.
+     */
+    fun autoFixAndOptimizeForTelegram(doc: ImportedTgsDocument): ImportedTgsDocument {
+        val root = JSONObject(doc.rawLottieJson)
+        root.put("tgs", 1)
+        root.put("w", 512)
+        root.put("h", 512)
+        val fr = root.optInt("fr", 60)
+        root.put("fr", if (fr < 45) 30 else 60)
+        val ip = root.optInt("ip", 0)
+        val op = root.optInt("op", 180)
+        if (op - ip > 180) {
+            root.put("op", ip + 180)
+        }
+        val layers = root.optJSONArray("layers")
+        if (layers != null) {
+            val cleanLayers = JSONArray()
+            for (i in 0 until layers.length()) {
+                val l = layers.optJSONObject(i) ?: continue
+                if (!l.optBoolean("hd", false) && l.optInt("ty", 4) != 5) {
+                    cleanLayers.put(l)
+                }
+            }
+            root.put("layers", cleanLayers)
+        }
+        val compacted = TgradishNativeBridge.compactLottieJsonAst(root.toString(), decimals = 1)
+        return parseDocument(doc.fileName, compacted, doc.colorFilter, doc.speedMultiplier)
+    }
+
     fun replaceColor(doc: ImportedTgsDocument, oldArgb: Long, newArgb: Long): ImportedTgsDocument {
         val root = JSONObject(doc.rawLottieJson)
         val oldRgba = oldArgb.toLottieRgba()
@@ -121,9 +156,10 @@ object TgsInspectorAndEditor {
         if (abs(doc.speedMultiplier - 1.0f) < 0.05f) return filtered
         return runCatching {
             val root = JSONObject(filtered)
+            // Snap to valid Telegram TGS frame rate (30 or 60) or scale timeline keyframes cleanly
             val baseFr = root.optDouble("fr", 60.0)
-            val newFr = (baseFr * doc.speedMultiplier).coerceIn(30.0, 60.0)
-            root.put("fr", round(newFr))
+            val newFr = if (baseFr * doc.speedMultiplier < 45.0) 30.0 else 60.0
+            root.put("fr", round(newFr).toInt())
             root.toString()
         }.getOrDefault(filtered)
     }
@@ -132,7 +168,8 @@ object TgsInspectorAndEditor {
      * Strict Telegram TGS validator based on Telegram bodymovin-extension rules.
      */
     fun validateLottieJson(jsonText: String): TgsValidationReport {
-        val issues = mutableListOf<String>()
+        val issuesAr = mutableListOf<String>()
+        val issuesEn = mutableListOf<String>()
         val root = JSONObject(jsonText)
         val w = root.optInt("w", 0)
         val h = root.optInt("h", 0)
@@ -141,16 +178,26 @@ object TgsInspectorAndEditor {
         val op = root.optInt("op", 0)
         val frames = op - ip
 
-        if (w != 512 || h != 512) issues.add("الأبعاد ${w}×${h} (تليجرام يشترط 512×512)")
-        if (fr != 30 && fr != 60) issues.add("معدل الإطارات $fr fps (المسموح 30 أو 60)")
-        if (frames > 180) issues.add("عدد الفريمات $frames يتجاوز حد 180 فريم (3 ثواني)")
+        if (w != 512 || h != 512) {
+            issuesAr.add("الأبعاد ${w}×${h} (تليجرام يشترط 512×512)")
+            issuesEn.add("Dimensions ${w}×${h} (Telegram requires 512×512)")
+        }
+        if (fr != 30 && fr != 60) {
+            issuesAr.add("معدل الإطارات $fr fps (المسموح 30 أو 60)")
+            issuesEn.add("Frame rate $fr fps (Telegram allows 30 or 60)")
+        }
+        if (frames > 180) {
+            issuesAr.add("عدد الفريمات $frames يتجاوز حد 180 فريم (3 ثواني)")
+            issuesEn.add("Frame count $frames exceeds 180 frames (3s limit)")
+        }
 
         val assets = root.optJSONArray("assets")
         if (assets != null && assets.length() > 0) {
             for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i)
                 if (a != null && a.has("p")) {
-                    issues.add("يحتوي على صور Raster مرفوضة في TGS")
+                    issuesAr.add("يحتوي على صور Raster مرفوضة في TGS")
+                    issuesEn.add("Contains raster images (rejected in TGS)")
                     break
                 }
             }
@@ -161,25 +208,29 @@ object TgsInspectorAndEditor {
             for (i in 0 until layers.length()) {
                 val l = layers.optJSONObject(i) ?: continue
                 if (l.optInt("ty", -1) == 5) {
-                    issues.add("يحتوي على طبقة نص (ty: 5) مرفوضة في rlottie")
+                    issuesAr.add("يحتوي على طبقة نص (ty: 5) مرفوضة في rlottie")
+                    issuesEn.add("Contains raw text layer (ty: 5), unsupported in rlottie")
                     break
                 }
             }
         }
 
-        val tgsBytes = TgsExporter.compressRawJson(jsonText)
+        val tgsBytes = TgradishNativeBridge.compressOptimal(jsonText)
         if (tgsBytes.size > TgsProject.MAX_TGS_BYTES) {
-            issues.add("الحجم ${String.format("%.1f", tgsBytes.size / 1024.0)} KB يتجاوز حد 64 KB")
+            val kb = String.format(Locale.US, "%.1f", tgsBytes.size / 1024.0)
+            issuesAr.add("الحجم $kb KB يتجاوز حد 64 KB")
+            issuesEn.add("Size $kb KB exceeds Telegram's 64 KB limit")
         }
 
         return TgsValidationReport(
-            isTelegramValid = issues.isEmpty(),
+            isTelegramValid = issuesAr.isEmpty(),
             width = w,
             height = h,
             fps = fr,
             frames = frames,
             compressedBytes = tgsBytes.size,
-            issues = issues
+            issuesAr = issuesAr,
+            issuesEn = issuesEn
         )
     }
 

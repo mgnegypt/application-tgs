@@ -1,0 +1,20 @@
+# Gradle & Android Studio
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Compiled JNI outputs (generated during CI / build_android_jni.sh)
+app/src/main/jniLibs/
+
+# Rust build artifacts
+rust_tgradish_bridge/target/
+
+# OS files
+.DS_Store
+Thumbs.db

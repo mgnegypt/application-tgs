@@ -1,17 +1,16 @@
 [package]
 name = "tgradish_jni"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
-description = "Android JNI bridge around sliva0/tgradish (tgradish-tgs) for converting GIF/APNG/WebP/Pixel Art to Telegram .tgs"
+description = "Android 15+ JNI bridge (16KB page-aligned) for Zopfli TGS compression and GIF/PNG/WebP/JPEG to Telegram .tgs vector conversion"
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
 jni = "0.21"
-tgradish-tgs = "0.2"
-flate2 = "1.0"
+flate2 = "1.1"
 zopfli = "0.8"
 image = { version = "0.25", default-features = false, features = ["gif", "png", "webp", "jpeg"] }
 

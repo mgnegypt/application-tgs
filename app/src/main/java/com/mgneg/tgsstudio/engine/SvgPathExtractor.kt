@@ -87,12 +87,12 @@ object SvgPathExtractor {
         val parsedPaths = mutableListOf<Path>()
 
         for (d in pathDataList) {
-            runCatching {
+            try {
                 val p = PathParser.createPathFromPathData(d)
-                if (p != null) {
-                    parsedPaths.add(p)
-                    combined.addPath(p)
-                }
+                parsedPaths.add(p)
+                combined.addPath(p)
+            } catch (_: Exception) {
+                // Skip malformed SVG path segments
             }
         }
 

@@ -3,14 +3,15 @@ package com.mgneg.tgsstudio.engine
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.round
 import kotlin.math.sin
 
 /**
  * Pure-Kotlin Telegram TGS / Lottie 5.5.2 JSON Builder.
- * Generalized from lottie_helpers.py & build_tgs.py to support arbitrary user layers,
- * shapes, vector text, imported SVGs, freehand drawings, and customizable animations.
+ * Supports arbitrary user layers, shapes, vector text, imported SVGs,
+ * extended vector icon packs, freehand drawings, and 100 CapCut-style animations.
  */
 object LottieJsonBuilder {
 
@@ -65,6 +66,8 @@ object LottieJsonBuilder {
         val result = mutableListOf<JSONObject>()
         var ind = startInd
         val ks = AnimationLibrary.buildTransform(layer, op)
+        val sxSign = if (layer.flipX) -1.0 else 1.0
+        val sySign = if (layer.flipY) -1.0 else 1.0
 
         // Optional scanlines overlay inside background
         if (layer.hasScanlines) {
@@ -72,7 +75,7 @@ object LottieJsonBuilder {
             val half = (layer.sizePx * 0.44).toInt()
             var y = -half
             while (y <= half) {
-                val hw = if (kotlin.math.abs(y) > half * 0.72) (half * 0.72) else half.toDouble()
+                val hw = if (abs(y) > half * 0.72) (half * 0.72) else half.toDouble()
                 scanItems.add(makePath("SL_$y", listOf(-hw to y.toDouble(), hw to y.toDouble()), closed = false))
                 y += 24
             }
@@ -85,7 +88,9 @@ object LottieJsonBuilder {
                         kf(op, doubleArrayOf(layer.posX.toDouble(), (layer.posY + 12f).toDouble(), 0.0))
                     )
                 ),
-                scale = doubleArrayOf(layer.scale * 100.0, layer.scale * 100.0)
+                scale = doubleArrayOf(layer.scale * 100.0 * sxSign, layer.scale * 100.0 * sySign),
+                rot = layer.rotation.toDouble(),
+                opacity = layer.opacity.toDouble()
             )
             result.add(makeShapeLayer(ind++, "${layer.name}_Scanlines", scanKs, listOf(groupItem("Scanlines", scanItems)), op))
         }
@@ -138,7 +143,7 @@ object LottieJsonBuilder {
                     )
                 )
             }
-            result.add(makeShapeLayer(ind++, "${layer.name}_Rim", ks, rimShapes, op))
+            result.add(makeShapeLayer(ind++, "${layer.name}_Rim", JSONObject(ks.toString()), rimShapes, op))
         }
 
         // Base body fill + inner glass depth
@@ -167,7 +172,6 @@ object LottieJsonBuilder {
         val core = layer.coreColorArgb.toLottieRgba()
         val glow = layer.glowColorArgb.toLottieRgba()
         val sw = layer.strokeWidth.toDouble()
-        val trimMod = AnimationLibrary.buildTrimIfNeeded(layer.motion, op)
 
         val shapes = mutableListOf<JSONObject>()
 
@@ -199,7 +203,7 @@ object LottieJsonBuilder {
                 makeRect("FrameRect", 224.0, 212.0, 40.0),
                 makeStroke("Core", core, sw, opacity = 100.0)
             )
-            trimMod?.let { frameCoreItems.add(it) }
+            AnimationLibrary.buildTrimIfNeeded(layer.motion, op)?.let { frameCoreItems.add(it) }
             shapes.add(groupItem("FrameCore", frameCoreItems))
 
             val chevron = listOf(-70.0 to -34.0, -32.0 to 0.0, -70.0 to 34.0)
@@ -220,7 +224,7 @@ object LottieJsonBuilder {
                 if (layer.hasGlow) {
                     val glowItems = contours.mapIndexed { i, c -> makePath("ig_$i", c.points, c.closed) }.toMutableList()
                     glowItems.add(makeStroke("IconGlow", glow, sw + 12.0, opacity = 36.0))
-                    trimMod?.let { glowItems.add(it) }
+                    AnimationLibrary.buildTrimIfNeeded(layer.motion, op)?.let { glowItems.add(it) }
                     shapes.add(groupItem("IconGlowGroup", glowItems))
                 }
                 val coreItems = contours.mapIndexed { i, c -> makePath("ic_$i", c.points, c.closed) }.toMutableList()
@@ -228,7 +232,7 @@ object LottieJsonBuilder {
                     coreItems.add(makeFill("IconFill", core, opacity = 100.0))
                 } else {
                     coreItems.add(makeStroke("IconCore", core, sw, opacity = 100.0))
-                    trimMod?.let { coreItems.add(it) }
+                    AnimationLibrary.buildTrimIfNeeded(layer.motion, op)?.let { coreItems.add(it) }
                 }
                 shapes.add(groupItem("IconCoreGroup", coreItems))
             }
@@ -248,20 +252,19 @@ object LottieJsonBuilder {
         val core = layer.fillColorArgb.toLottieRgba()
         val glow = layer.glowColorArgb.toLottieRgba()
         val sw = layer.strokeWidth.toDouble()
-        val trimMod = AnimationLibrary.buildTrimIfNeeded(layer.motion, op)
 
         val shapes = mutableListOf<JSONObject>()
         if (contours.isNotEmpty()) {
             if (layer.hasGlow) {
                 val glowItems = contours.mapIndexed { i, c -> makePath("tg_$i", c.points, c.closed) }.toMutableList()
                 glowItems.add(makeStroke("TextGlow", glow, sw + 10.0, opacity = 35.0))
-                trimMod?.let { glowItems.add(it) }
+                AnimationLibrary.buildTrimIfNeeded(layer.motion, op)?.let { glowItems.add(it) }
                 shapes.add(groupItem("TextGlowGroup", glowItems))
             }
             val coreItems = contours.mapIndexed { i, c -> makePath("tc_$i", c.points, c.closed) }.toMutableList()
             if (layer.strokeOnly) {
                 coreItems.add(makeStroke("TextStroke", core, sw, opacity = 100.0))
-                trimMod?.let { coreItems.add(it) }
+                AnimationLibrary.buildTrimIfNeeded(layer.motion, op)?.let { coreItems.add(it) }
             } else {
                 coreItems.add(makeFill("TextFill", core, opacity = 100.0))
             }
@@ -273,7 +276,6 @@ object LottieJsonBuilder {
 
     private fun buildFreehandLayer(layer: TgsLayer.FreehandDrawing, ind: Int, op: Int): JSONObject {
         val ks = AnimationLibrary.buildTransform(layer, op)
-        val trimMod = AnimationLibrary.buildTrimIfNeeded(layer.motion, op)
         val shapes = mutableListOf<JSONObject>()
 
         layer.strokes.forEachIndexed { idx, stroke ->
@@ -284,14 +286,14 @@ object LottieJsonBuilder {
                         makePath("fg_$idx", pts, closed = false),
                         makeStroke("FGlow_$idx", stroke.glowColorArgb.toLottieRgba(), stroke.strokeWidth + 12.0, opacity = 36.0)
                     )
-                    trimMod?.let { gItems.add(it) }
+                    AnimationLibrary.buildTrimIfNeeded(layer.motion, op)?.let { gItems.add(it) }
                     shapes.add(groupItem("FreeGlow_$idx", gItems))
                 }
                 val cItems = mutableListOf(
                     makePath("fc_$idx", pts, closed = false),
                     makeStroke("FCore_$idx", stroke.colorArgb.toLottieRgba(), stroke.strokeWidth.toDouble(), opacity = 100.0)
                 )
-                trimMod?.let { cItems.add(it) }
+                AnimationLibrary.buildTrimIfNeeded(layer.motion, op)?.let { cItems.add(it) }
                 shapes.add(groupItem("FreeCore_$idx", cItems))
             }
         }
@@ -307,6 +309,7 @@ object LottieJsonBuilder {
             BackgroundShapeType.SQUIRCLE -> makeRect("BgSquircle", sizePx.toDouble(), sizePx.toDouble(), sizePx * 0.29)
             BackgroundShapeType.CIRCLE -> makeEllipse("BgCircle", sizePx.toDouble(), sizePx.toDouble())
             BackgroundShapeType.HEXAGON -> makePath("BgHex", regularPolygonPoints(6, r, -90.0), closed = true)
+            BackgroundShapeType.OCTAGON -> makePath("BgOct", regularPolygonPoints(8, r, -22.5), closed = true)
             BackgroundShapeType.DIAMOND -> makePath("BgDiamond", regularPolygonPoints(4, r, -90.0), closed = true)
             BackgroundShapeType.STAR -> makePath("BgStar", starPoints(5, r, r * 0.48), closed = true)
             BackgroundShapeType.HEART -> makePath("BgHeart", heartPoints(r * 0.92), closed = true)
@@ -376,7 +379,67 @@ object LottieJsonBuilder {
             BuiltInIcon.GHOST -> listOf(
                 VectorContour(listOf(-78.0 to 88.0, -78.0 to -30.0, -54.0 to -90.0, 0.0 to -108.0, 54.0 to -90.0, 78.0 to -30.0, 78.0 to 88.0, 44.0 to 62.0, 14.0 to 90.0, -16.0 to 62.0, -46.0 to 90.0), closed = true)
             )
+            // Extended Vector Pack contours
+            BuiltInIcon.TELEGRAM -> listOf(
+                VectorContour(listOf(-108.0 to 4.0, 104.0 to -86.0, 62.0 to 98.0, -12.0 to 38.0, -48.0 to 74.0, -44.0 to 22.0), closed = true),
+                VectorContour(listOf(-44.0 to 22.0, 82.0 to -66.0, -12.0 to 38.0), closed = false)
+            )
+            BuiltInIcon.CRESCENT -> listOf(
+                VectorContour(crescentPoints(102.0), closed = true),
+                VectorContour(starPoints(5, 34.0, 15.0).map { (x, y) -> (x + 48.0) to (y - 38.0) }, closed = true)
+            )
+            BuiltInIcon.GAMEPAD -> listOf(
+                VectorContour(listOf(-82.0 to -48.0, 82.0 to -48.0, 106.0 to 36.0, 78.0 to 72.0, 38.0 to 32.0, -38.0 to 32.0, -78.0 to 72.0, -106.0 to 36.0), closed = true),
+                VectorContour(listOf(-58.0 to -22.0, -58.0 to 10.0), closed = false),
+                VectorContour(listOf(-74.0 to -6.0, -42.0 to -6.0), closed = false),
+                VectorContour(regularPolygonPoints(8, 12.0, 0.0).map { (x, y) -> (x + 56.0) to (y - 8.0) }, closed = true)
+            )
+            BuiltInIcon.TROPHY -> listOf(
+                VectorContour(listOf(-64.0 to -88.0, 64.0 to -88.0, 52.0 to 4.0, 0.0 to 36.0, -52.0 to 4.0), closed = true),
+                VectorContour(listOf(-64.0 to -66.0, -98.0 to -66.0, -88.0 to -12.0, -54.0 to -6.0), closed = false),
+                VectorContour(listOf(64.0 to -66.0, 98.0 to -66.0, 88.0 to -12.0, 54.0 to -6.0), closed = false),
+                VectorContour(listOf(0.0 to 36.0, 0.0 to 82.0), closed = false),
+                VectorContour(listOf(-50.0 to 84.0, 50.0 to 84.0), closed = false)
+            )
+            BuiltInIcon.INFINITY -> listOf(
+                VectorContour(infinityPoints(108.0), closed = true)
+            )
+            BuiltInIcon.MAGIC_WAND -> listOf(
+                VectorContour(listOf(-86.0 to 86.0, 36.0 to -36.0), closed = false),
+                VectorContour(starPoints(5, 48.0, 20.0).map { (x, y) -> (x + 54.0) to (y - 54.0) }, closed = true)
+            )
+            BuiltInIcon.CAMERA -> listOf(
+                VectorContour(listOf(-98.0 to -46.0, -46.0 to -46.0, -28.0 to -74.0, 28.0 to -74.0, 46.0 to -46.0, 98.0 to -46.0, 98.0 to 72.0, -98.0 to 72.0), closed = true),
+                VectorContour(regularPolygonPoints(16, 40.0, 0.0).map { (x, y) -> x to (y + 12.0) }, closed = true)
+            )
+            BuiltInIcon.BELL -> listOf(
+                VectorContour(listOf(-78.0 to 52.0, -58.0 to 18.0, -54.0 to -36.0, 0.0 to -88.0, 54.0 to -36.0, 58.0 to 18.0, 78.0 to 52.0), closed = true),
+                VectorContour(listOf(-22.0 to 76.0, 0.0 to 96.0, 22.0 to 76.0), closed = false)
+            )
             else -> emptyList()
+        }
+    }
+
+    private fun crescentPoints(radius: Double): List<Pair<Double, Double>> {
+        val outer = (0..18).map { i ->
+            val a = Math.toRadians(45.0 + i * (270.0 / 18.0))
+            round1(radius * cos(a)) to round1(radius * sin(a))
+        }
+        val inner = (18 downTo 0).map { i ->
+            val a = Math.toRadians(55.0 + i * (250.0 / 18.0))
+            round1((radius * 0.75) * cos(a) + radius * 0.34) to round1((radius * 0.75) * sin(a) - radius * 0.08)
+        }
+        return outer + inner
+    }
+
+    private fun infinityPoints(scale: Double): List<Pair<Double, Double>> {
+        val steps = 36
+        return (0 until steps).map { i ->
+            val t = (i.toDouble() / steps) * 2.0 * PI
+            val denom = 1.0 + sin(t) * sin(t)
+            val x = (scale * cos(t)) / denom
+            val y = (scale * 0.85 * sin(t) * cos(t)) / denom
+            round1(x) to round1(y)
         }
     }
 
@@ -519,8 +582,8 @@ object LottieJsonBuilder {
         put("c", staticProp(JSONArray(rgba.toList())))
         put("o", staticProp(opacity))
         put("w", staticProp(width))
-        put("lc", 2) // round cap
-        put("lj", 2) // round join
+        put("lc", 2)
+        put("lj", 2)
         put("ml", 4)
     }
 
@@ -546,7 +609,7 @@ object LottieJsonBuilder {
                 put("a", 0)
                 put("k", JSONObject().apply {
                     put("i", zArr)
-                    put("o", zArr)
+                    put("o", JSONObject(JSONObject().put("a", zArr).toString()).getJSONArray("a"))
                     put("v", vArr)
                     put("c", closed)
                 })

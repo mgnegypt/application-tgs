@@ -60,7 +60,7 @@ object AndroidPathConverter {
         if (fontStyle == FontStyleOption.CUSTOM_TTF && !customFontPath.isNullOrBlank()) {
             val file = File(customFontPath)
             if (file.exists()) {
-                runCatching { return Typeface.createFromFile(file) }
+                runCatching { Typeface.createFromFile(file) }.getOrNull()?.let { return it }
             }
         }
         return when (fontStyle) {
